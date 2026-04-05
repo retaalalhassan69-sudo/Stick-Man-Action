@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Stickman Mirror - Full Detail + Camera Side</title>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/holistic/holistic.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <style>
+    body { margin: 0; background: #1a1a1a; display: flex; height: 100vh; overflow: hidden; font-family: sans-serif; }
+    #container { display: flex; width: 100%; height: 100%; }
+    
+    /* Left Panel: The Camera Feed */
+    #left-panel { position: relative; flex: 1; background: #000; border-right: 2px solid #333; }
+    #input_video { display: none; }
+    #output_canvas { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); }
+    #prediction-overlay { position: absolute; top: 20px; left: 20px; color: #ffff00; font-size: 2.5rem; font-weight: bold; text-shadow: 2px 2px #000; z-index: 10; }
+    
+    /* Right Panel: The Stickman */
+    #right-panel { flex: 1; background: #fff; position: relative; }
+    #stickman_canvas { width: 100%; height: 100%; object-fit: cover; }
+  </style>
+</head>
+<body>
+
+  <div id="container">
+    <div id="left-panel">
+      <div id="prediction-overlay">Prediction: Active</div>
+      <video id="input_video"></video>
+      <canvas id="output_canvas"></canvas>
+    </div>
+    <div id="right-panel">
+      <canvas id="stickman_canvas"></canvas>
+    </div>
+  </div>
+
+  <script>
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const stickmanCanvas = document.getElementById('stickman_canvas');
+    const stickmanCtx = stickmanCanvas.getContext('2d');
+
+    const bodyConnections = [
+      [11, 12], [11, 23], [12, 24], [23, 24], 
+      [11, 13], [13, 15], [12, 14], [14, 16], 
+      [23, 25], [25, 27], [24, 26], [26, 28]
+    ];
+
+    // --- FUNCTION FOR THICK FLESHY HANDS ---
+    function drawThickHand(ctx, landmarks, w, h) {
+      const fingers = [[0,1,2,3,4],[0,5,6,7,8],[9,10,11,12],[13,14,15,16],[0,17,18,19,20]];
+      ctx.fillStyle = '#AD9A8B';
+      ctx.strokeStyle = '#AD9A8B';
+      ctx.lineCap = 'round';
+      
+      ctx.beginPath();
+      [0, 5, 9, 13, 17].forEach(i => ctx.lineTo(landmarks[i].x * w, landmarks[i].y * h));
+      ctx.fill();
+
+      fingers.forEach(f => {
+        for (let i = 0; i < f.length - 1; i++) {
+          ctx.lineWidth = 22 - (i * 4); 
+          ctx.beginPath();
+          ctx.moveTo(landmarks[f[i]].x * w, landmarks[f[i]].y * h);
+          ctx.lineTo(landmarks[f[i+1]].x * w, landmarks[f[i+1]].y * h);
+          ctx.stroke();
+        }
+      });
+    }
+
+    function onResults(results) {
+      // Sync Canvas Sizes
+      canvasElement.width = videoElement.videoWidth;
+      canvasElement.height = videoElement.videoHeight;
+      stickmanCanvas.width = videoElement.videoWidth;
+      stickmanCanvas.height = videoElement.videoHeight;
+      
+      const width = stickmanCanvas.width;
+      const height = stickmanCanvas.height;
+
+      // --- Left Panel (Camera + Basic Skeleton) ---
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, width, height);
+      canvasCtx.drawImage(results.image, 0, 0, width, height);
+      if (results.poseLandmarks) {
+        drawConnectors(canvasCtx, results.poseLandmarks, POSE_CONNECTIONS, {color: '#00FF0050', lineWidth: 2});
+        drawLandmarks(canvasCtx, results.poseLandmarks, {color: '#FFFFFF', lineWidth: 1, radius: 2});
+      }
+      canvasCtx.restore();
+
+      // --- Right Panel (The Detailed Stickman) ---
+      stickmanCtx.save();
+      stickmanCtx.clearRect(0, 0, width, height);
+      stickmanCtx.translate(width, 0);
+      stickmanCtx.scale(-1, 1);
+
+      if (results.faceLandmarks) {
+        const face = results.faceLandmarks;
+        drawConnectors(stickmanCtx, face, FACEMESH_FACE_OVAL, {color: '#AD9A8B', lineWidth: 8});
+        drawConnectors(stickmanCtx, face, FACEMESH_TESSELATION, {color: '#AD9A8B40', lineWidth: 0.5});
+        drawConnectors(stickmanCtx, face, FACEMESH_LEFT_EYE, {color: '#AD9A8B', lineWidth: 2});
+        drawConnectors(stickmanCtx, face, FACEMESH_RIGHT_EYE, {color: '#AD9A8B', lineWidth: 2});
+
+        // Mouth & Teeth Logic
+        const topLip = face[13];
+        const bottomLip = face[14];
+        const mouthOpenDist = Math.abs(topLip.y - bottomLip.y);
+        if (mouthOpenDist > 0.015) {
+          stickmanCtx.fillStyle = '#2a2a2a';
+          stickmanCtx.beginPath();
+          [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146, 61].forEach(idx => {
+            stickmanCtx.lineTo(face[idx].x * width, face[idx].y * height);
+          });
+          stickmanCtx.fill();
+          stickmanCtx.fillStyle = '#ffffff';
+          [13, 312, 311, 310, 415, 308, 78, 191, 80, 81, 82].forEach(idx => {
+            stickmanCtx.fillRect(face[idx].x * width - 3, face[idx].y * height + 1, 6, 10);
+          });
+          [14, 317, 402, 318, 324, 308, 78, 95, 88, 178, 87].forEach(idx => {
+            stickmanCtx.fillRect(face[idx].x * width - 3, face[idx].y * height - 11, 6, 10);
+          });
+        }
+        drawConnectors(stickmanCtx, face, FACEMESH_LIPS, {color: '#AD9A8B', lineWidth: 2});
+      }
+
+      if (results.poseLandmarks) {
+        const lm = results.poseLandmarks;
+        stickmanCtx.lineWidth = 18;
+        stickmanCtx.lineCap = 'round';
+        stickmanCtx.strokeStyle = '#AD9A8B';
+        bodyConnections.forEach(([i, j]) => {
+          const s = lm[i], e = lm[j];
+          if (s && e) {
+            stickmanCtx.beginPath();
+            stickmanCtx.moveTo(s.x * width, s.y * height);
+            stickmanCtx.lineTo(e.x * width, e.y * height);
+            stickmanCtx.stroke();
+          }
+        });
+      }
+
+      if (results.leftHandLandmarks) drawThickHand(stickmanCtx, results.leftHandLandmarks, width, height);
+      if (results.rightHandLandmarks) drawThickHand(stickmanCtx, results.rightHandLandmarks, width, height);
+
+      stickmanCtx.restore();
+    }
+
+    const holistic = new Holistic({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/holistic/${file}`});
+    holistic.setOptions({ modelComplexity: 1, smoothLandmarks: true, refineFaceLandmarks: true });
+    holistic.onResults(onResults);
+
+    const camera = new Camera(videoElement, {
+      onFrame: async () => { await holistic.send({image: videoElement}); },
+      width: 640, height: 480
+    });
+    camera.start();
+  </script>
+</body>
+</html>
